@@ -1,0 +1,10 @@
+{
+  "id": "cloudbrain-sync",
+  "name": "CloudBrain Sync",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Push your Markdown notes to CloudBrain so they become searchable from WhatsApp, Telegram and the web (bring-your-own-brain).",
+  "author": "WeblabFactory",
+  "authorUrl": "https://cloudbrain.it",
+  "isDesktopOnly": false
+}

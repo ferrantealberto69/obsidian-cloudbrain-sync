@@ -1,0 +1,17 @@
+{
+  "name": "cloudbrain-sync",
+  "version": "0.1.0",
+  "description": "CloudBrain Sync plugin per Obsidian",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs production",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "obsidian": "latest",
+    "esbuild": "^0.20.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.4.0"
+  }
+}
