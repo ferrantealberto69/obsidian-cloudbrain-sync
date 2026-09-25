@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { TFile, TFolder, Platform, Menu } from "obsidian";
-import { richieste, impostaRisposta, azzeraDoppio, avvisi, type RichiestaRegistrata } from "./__doppi__/obsidian";
+import { richieste, impostaRisposta, azzeraDoppio, avvisi, type RichiestaRegistrata } from "../test/doppi/obsidian";
 import CloudBrainSync from "./main";
 
 /**

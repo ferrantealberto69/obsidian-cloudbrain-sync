@@ -8,6 +8,12 @@ import {
   èDocumento, normalizzaCartella, notaDelDocumento, sha256DeiByte, type DocumentoNoto,
 } from "./documenti";
 
+/** `catch` tipa l'errore `unknown` (strict mode): qui si estrae un testo mostrabile
+ *  senza accedere a `.message` su un valore che potrebbe non essere un `Error`. */
+function messaggioErrore(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 interface Settings {
   endpoint: string;
   apiKey: string;
@@ -204,20 +210,25 @@ export default class CloudBrainSync extends Plugin {
       for (const group of chunk(delta.upsert, 10)) {
         try {
           const notes = await Promise.all(group.map(async (path) => {
-            const f = this.app.vault.getAbstractFileByPath(path) as TFile;
-            const content = await this.app.vault.read(f);
+            // `instanceof` invece del cast: il path viene da `mdFiles()`, quindi è
+            // sempre una nota — ma se sparisse fra l'hash e qui, l'errore finisce
+            // nel catch del batch (contato fra i `failed`) invece di un `undefined`
+            // silenzioso passato a `vault.read`.
+            const af = this.app.vault.getAbstractFileByPath(path);
+            if (!(af instanceof TFile)) throw new Error(`CloudBrain: nota non trovata: ${path}`);
+            const content = await this.app.vault.read(af);
             return { path, content, hash: local[path] };
           }));
           await this.api.upsert(notes);
           for (const n of notes) newState[n.path] = n.hash;
-        } catch (e: any) {
+        } catch {
           failed += group.length;
         }
       }
       // 5) delete dei file spariti localmente (best-effort: se fallisce si ritenta)
       if (delta.delete.length) {
         try { await this.api.delete(delta.delete); }
-        catch (e: any) { /* ritentato al prossimo sync */ }
+        catch { /* ritentato al prossimo sync */ }
       }
       // 6) persist stato NOTE + salva PRIMA del passo documenti.
       //
@@ -235,7 +246,7 @@ export default class CloudBrainSync extends Plugin {
       let doc = { inviati: 0, invariati: 0, cancellati: 0, falliti: 0, troppoGrandi: 0 };
       try {
         doc = await this.corsaDocumenti(Array.isArray(risposta.documents) ? risposta.documents : []);
-      } catch (e: any) {
+      } catch (e) {
         if (e instanceof ErroreDocumento) {
           await this.saveSettings();
           new Notice(`CloudBrain: documenti fermati — HTTP ${e.status}`);
@@ -254,12 +265,12 @@ export default class CloudBrainSync extends Plugin {
       } else {
         new Notice(`CloudBrain: ${st.notesIndexed} note indicizzate${docTesto}`);
       }
-    } catch (e: any) {
-      new Notice(`CloudBrain: errore ${e.message}`);
+    } catch (e) {
+      new Notice(`CloudBrain: errore ${messaggioErrore(e)}`);
     }
   }
 
-  private async onChange(f: any) {
+  private async onChange(f: TAbstractFile) {
     if (!(f instanceof TFile) || f.extension !== "md" || this.isIgnored(f.path)) return;
     try {
       const content = await this.app.vault.read(f);
@@ -268,14 +279,16 @@ export default class CloudBrainSync extends Plugin {
       await this.api.upsert([{ path: f.path, content, hash }]);
       this.settings.state[f.path] = hash;
       await this.saveSettings();
-    } catch (e: any) { new Notice(`CloudBrain: ${e.message}`); }
+    } catch (e) { new Notice(`CloudBrain: ${messaggioErrore(e)}`); }
   }
 
-  private onChangeDebounced(f: any) {
+  private onChangeDebounced(f: TAbstractFile) {
     if (!(f instanceof TFile)) return;
     const prev = this.timers.get(f.path);
     if (prev) window.clearTimeout(prev);
-    this.timers.set(f.path, window.setTimeout(() => { this.timers.delete(f.path); this.onChange(f); }, 1500));
+    // `void`: il timeout non può essere `await`ato, e `onChange` gestisce già i suoi
+    // errori con un `Notice` (nessuna promessa lasciata a metà in silenzio).
+    this.timers.set(f.path, window.setTimeout(() => { this.timers.delete(f.path); void this.onChange(f); }, 1500));
   }
 
   private async onDelete(path: string) {
@@ -285,7 +298,7 @@ export default class CloudBrainSync extends Plugin {
       await this.api.delete([path]);
       delete this.settings.state[path];
       await this.saveSettings();
-    } catch (e: any) { new Notice(`CloudBrain: ${e.message}`); }
+    } catch (e) { new Notice(`CloudBrain: ${messaggioErrore(e)}`); }
   }
 
   /**
@@ -315,7 +328,7 @@ export default class CloudBrainSync extends Plugin {
    * non scatta — è la garanzia che il fix non scambi «un file spostato» per «una cartella
    * rinominata».
    */
-  private async onRename(f: any, oldPath: string) {
+  private async onRename(f: TAbstractFile, oldPath: string) {
     if (f instanceof TFolder) {
       await this.rinominaCartelleScelte(oldPath, f.path);
       return;
@@ -348,7 +361,9 @@ export default class CloudBrainSync extends Plugin {
     const nuovoSpingibile = f instanceof TFile && this.documentoSpingibile(f.path);
     // Push il NUOVO prima di cancellare il VECCHIO: il server non resta mai vuoto nel
     // mezzo (spec item 1d). Ognuno dei due passi è no-op se non idoneo.
-    if (nuovoSpingibile) await this.onDocumento(f as TFile);
+    // Nessun cast: `nuovoSpingibile` è `f instanceof TFile && …`, e TS restringe `f`
+    // a `TFile` qui dentro seguendo quella stessa condizione (aliased narrowing).
+    if (nuovoSpingibile) await this.onDocumento(f);
     if (vecchioSpingibile) await this.eliminaDocumento(oldPath);
   }
 
@@ -398,7 +413,7 @@ export default class CloudBrainSync extends Plugin {
       if (this.settings.statoDocumenti[f.path] === hash || this.settings.rifiutati[f.path] === hash) return;
       await this.spingiDocumento(f.path, dati, hash);
       await this.saveSettings();
-    } catch (e: any) { new Notice(`CloudBrain: ${e.message}`); }
+    } catch (e) { new Notice(`CloudBrain: ${messaggioErrore(e)}`); }
   }
 
   /** Cancellazione di un documento: solo dentro le cartelle scelte, solo se è un formato
@@ -417,7 +432,7 @@ export default class CloudBrainSync extends Plugin {
       delete this.settings.statoDocumenti[path];
       delete this.settings.rifiutati[path];
       await this.saveSettings();
-    } catch (e: any) { new Notice(`CloudBrain: ${e.message}`); }
+    } catch (e) { new Notice(`CloudBrain: ${messaggioErrore(e)}`); }
   }
 
   /** I documenti sono accesi per QUESTO dispositivo: interruttore, e su mobile anche il suo. */
@@ -527,7 +542,11 @@ export default class CloudBrainSync extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign(predefiniti(), await this.loadData());
+    // `loadData()` è tipato `any` da Obsidian: il dato su disco è di fiducia zero (una
+    // versione precedente del plugin, o un file toccato a mano) — il cast dichiara solo
+    // la FORMA attesa, la copia sotto resta uno spread esplicito campo per campo.
+    const salvati = (await this.loadData()) as Partial<Settings> | null;
+    this.settings = { ...predefiniti(), ...(salvati ?? {}) };
     // Normalizza `cartelleDocumenti` così com'è arrivata da disco: una versione precedente
     // del plugin (o un file di impostazioni modificato a mano) può contenerla con spazi,
     // slash ai bordi, voci vuote o la radice — nessuna delle quali `alternaCartella`
@@ -547,7 +566,10 @@ export default class CloudBrainSync extends Plugin {
 
 /** Scelta di una cartella del vault per nome, come «Sposta file» di Obsidian. */
 class SceltaCartella extends FuzzySuggestModal<TFolder> {
-  constructor(app: App, private scelta: (c: TFolder) => void) {
+  // `void | Promise<void>`: il chiamante in `CBSettingTab` passa un callback `async`
+  // (salva le impostazioni prima di richiudere) — il tipo dichiarava solo `void`,
+  // promettendo una sincronia che l'implementazione non rispettava.
+  constructor(app: App, private scelta: (c: TFolder) => void | Promise<void>) {
     super(app);
     this.setPlaceholder("Cartella da cui leggere i documenti");
   }
@@ -556,9 +578,34 @@ class SceltaCartella extends FuzzySuggestModal<TFolder> {
       .filter((f: TAbstractFile): f is TFolder => f instanceof TFolder && f.path !== "/");
   }
   getItemText(c: TFolder): string { return c.path; }
-  onChooseItem(c: TFolder): void { this.scelta(c); }
+  // `onChooseItem` deve restituire `void` (contratto di `FuzzySuggestModal`): `void`
+  // qui ignora esplicitamente l'eventuale promessa, non la lascia fluttuante in silenzio.
+  onChooseItem(c: TFolder): void { void this.scelta(c); }
 }
 
+/**
+ * `getSettingDefinitions()` NON è implementato qui, di proposito.
+ *
+ * Il set di controlli dichiarativi (`SettingControl` in obsidian.d.ts: toggle, dropdown,
+ * text, textarea, number, file, folder, slider, color) non include un campo di testo
+ * MASCHERATO — non esiste un `type: 'password'`. E l'implementazione è tutto-o-niente:
+ * se `getSettingDefinitions()` torna un array non vuoto, Obsidian 1.13+ SALTA `display()`
+ * del tutto (vedi il commento su `SettingTab.display` in obsidian.d.ts) e non lo richiama
+ * più — quindi un elenco parziale (tutto tranne l'API key) farebbe SPARIRE il campo della
+ * chiave dall'interfaccia su quelle versioni, non limitarsi a mostrarla in chiaro.
+ * L'unica alternativa completa è dichiarare l'API key come `type: 'text'`: il suo valore
+ * diventerebbe visibile in chiaro nel pannello impostazioni (oggi è `input type="password"`
+ * in `display()`, poco sotto) e indicizzato per la ricerca delle impostazioni. Un
+ * cambiamento di sicurezza/UX reale, non solo estetico — fuori dal perimetro di una pulizia
+ * lint. `minAppVersion` resta 1.4.0, quindi `display()` (sotto) è comunque richiesto ed è
+ * la sola via di rendering per l'utente, su ogni versione di Obsidian.
+ *
+ * Conseguenza accettata: il linter dello store segnala questa scelta (e i due
+ * richiami a `display()` qui sotto, deprecato dalla stessa API dichiarativa) come
+ * avvisi — non silenziati con un `eslint-disable`, che la config del team di
+ * revisione blocca comunque per queste regole (`eslint-comments/no-restricted-disable`
+ * copre sia `obsidianmd/*` sia `@typescript-eslint/no-deprecated`).
+ */
 class CBSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: CloudBrainSync) { super(app, plugin); }
   display() {
@@ -584,13 +631,20 @@ class CBSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Documenti (PDF, immagini, Office)").setHeading();
     new Setting(containerEl)
       .setName("Includi documenti")
-      .setDesc("Spinge a CloudBrain i documenti delle SOLE cartelle scelte qui sotto. Il server scarta i file che sembrano credenziali.")
+      .setDesc("Spinge a CloudBrain i documenti soltanto delle cartelle scelte qui sotto. Il server scarta i file che sembrano credenziali.")
       .addToggle((tg) => tg.setValue(this.plugin.settings.documenti).onChange(async (v) => {
         this.plugin.settings.documenti = v; await this.plugin.saveSettings();
       }));
     for (const c of this.plugin.settings.cartelleDocumenti) {
       new Setting(containerEl).setName(c).addButton((b) =>
-        b.setButtonText("Rimuovi").onClick(async () => { await this.plugin.alternaCartella(c); this.display(); }));
+        b.setButtonText("Rimuovi").onClick(async () => {
+          await this.plugin.alternaCartella(c);
+          // `display()` è deprecato da Obsidian 1.13 in favore di `update()` +
+          // `getSettingDefinitions()` — non implementato qui (vedi il commento sulla
+          // classe). Finché non lo è, `display()` resta l'unico modo di ridisegnare
+          // il tab dopo una modifica, su TUTTE le versioni supportate (min. 1.4.0).
+          this.display();
+        }));
     }
     new Setting(containerEl)
       .setName(this.plugin.settings.cartelleDocumenti.length ? "Altra cartella" : "Nessuna cartella scelta")

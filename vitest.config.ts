@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   resolve: {
     alias: {
-      obsidian: fileURLToPath(new URL("./src/__doppi__/obsidian.ts", import.meta.url)),
+      obsidian: fileURLToPath(new URL("./test/doppi/obsidian.ts", import.meta.url)),
     },
   },
   test: {

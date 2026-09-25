@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { richieste, impostaRisposta, azzeraDoppio } from "./__doppi__/obsidian";
+import { richieste, impostaRisposta, azzeraDoppio } from "../test/doppi/obsidian";
 import { CloudBrainAPI, ErroreDocumento } from "./api";
 
 beforeEach(() => azzeraDoppio());

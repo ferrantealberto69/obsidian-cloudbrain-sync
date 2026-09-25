@@ -3,7 +3,7 @@ import { TFile } from "obsidian";
 // I comandi del doppio si importano per percorso, non da "obsidian": i tipi veri del
 // pacchetto non li conoscono e `tsc` avrebbe ragione a lamentarsi. È comunque lo STESSO
 // modulo — l'alias di `vitest.config.ts` risolve "obsidian" proprio a questo file.
-import { richieste, impostaRisposta, azzeraDoppio, type RichiestaRegistrata } from "./__doppi__/obsidian";
+import { richieste, impostaRisposta, azzeraDoppio, type RichiestaRegistrata } from "../test/doppi/obsidian";
 import CloudBrainSync from "./main";
 
 /**

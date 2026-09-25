@@ -26,7 +26,9 @@ export interface RispostaInit {
 export class CloudBrainAPI {
   constructor(private endpoint: string, private apiKey: string) {}
 
-  private async call(path: string, method: string, body?: unknown): Promise<any> {
+  // `res.json` è tipato `any` da Obsidian (`RequestUrlResponse.json: any`): il cast
+  // esplicito a `T` è la frontiera dichiarata, non un `any` che si propaga in silenzio.
+  private async call<T>(path: string, method: string, body?: unknown): Promise<T> {
     const res = await requestUrl({
       url: `${this.endpoint}/api/vault/ingest${path}`,
       method,
@@ -40,7 +42,7 @@ export class CloudBrainAPI {
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`CloudBrain ${path}: HTTP ${res.status}`);
     }
-    return res.json;
+    return res.json as T;
   }
 
   // `denylist` sono i pattern che il vault esclude (decisi dalla dashboard). Un server
@@ -48,7 +50,7 @@ export class CloudBrainAPI {
   // `capacita`: ciò che il plugin sa fare. Con `documenti-per-cartella` il server risponde
   // anche con i campi dei documenti (vedi `RispostaInit`).
   init(capacita: string[] = []): Promise<RispostaInit> {
-    return this.call("/init", "POST", capacita.length ? { capacita } : {});
+    return this.call<RispostaInit>("/init", "POST", capacita.length ? { capacita } : {});
   }
 
   /** Un documento per richiesta, multipart. Esito per file dentro un 200 (`queued`,
@@ -69,15 +71,15 @@ export class CloudBrainAPI {
     if (res.status < 200 || res.status >= 300) {
       throw new ErroreDocumento(res.status, [401, 402, 403].includes(res.status));
     }
-    return res.json;
+    return res.json as { status: string; detail?: string };
   }
 
-  upsert(notes: { path: string; content: string; hash: string }[]) {
-    return this.call("/notes", "POST", { notes });
+  upsert(notes: { path: string; content: string; hash: string }[]): Promise<unknown> {
+    return this.call<unknown>("/notes", "POST", { notes });
   }
 
-  delete(paths: string[]) {
-    return this.call("/delete", "POST", { paths });
+  delete(paths: string[]): Promise<unknown> {
+    return this.call<unknown>("/delete", "POST", { paths });
   }
 
   // `lastSync` è passato da stringa ISO a epoch in MILLISECONDI con la Fase 9: il
@@ -90,6 +92,11 @@ export class CloudBrainAPI {
     lastSync: number | null;
     lastSyncIso: string | null;
   }> {
-    return this.call("/status", "GET");
+    return this.call<{
+      notesIndexed: number;
+      notesPending: number;
+      lastSync: number | null;
+      lastSyncIso: string | null;
+    }>("/status", "GET");
   }
 }

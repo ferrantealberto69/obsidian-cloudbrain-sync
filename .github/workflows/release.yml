@@ -1,0 +1,39 @@
+# Release firmata: a ogni tag GitHub compila il plugin dal sorgente del repo, esegue test e
+# controllo dei tipi, attesta main.js e manifest.json (provenienza verificabile, richiesta
+# dalla revisione della community di Obsidian) e crea la release con i due file.
+name: Release
+
+on:
+  push:
+    tags: ["*.*.*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Il tag coincide con manifest.json
+        run: test "$(node -p "require('./manifest.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm test
+      - run: npx tsc --noEmit -p .
+      - run: npm run lint
+      - run: npm run build
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" main.js manifest.json --title "$GITHUB_REF_NAME" --notes-from-tag
